@@ -1553,7 +1553,7 @@ function TimetableGrid({ accentColor, bookings, setBookings, monday, dbKeyFn, la
         nextAll[wkk] = wkSlots;
       }
       if (conflicts.length > 0) {
-        onToast(`Recurring booking blocked — ${period.label} is already taken on: ${conflicts.join(", ")}. Please reduce the number of weeks or contact the lab technician.`);
+        onToast(`Sorry — ${period.label} is already taken on ${conflicts.join(", ")}. Please reduce the number of weeks or contact the lab technician to arrange this.`);
         return;
       }
       // Write ALL recurring weeks as pending
