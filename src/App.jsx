@@ -1535,11 +1535,32 @@ function TimetableGrid({ accentColor, bookings, setBookings, monday, dbKeyFn, la
     const nextAll = { ...bookings };
 
     if (recurring && recurWeeks > 1) {
-      // Write ALL recurring weeks as pending immediately
+      // Check all future weeks for conflicts before writing anything
+      const conflicts = [];
+      for (let i = 1; i < recurWeeks; i++) {
+        const wkDate = addWeeks(getMondayOfWeek(new Date(wk)), i);
+        const wkk = weekKey(wkDate);
+        const wkSlots = await dbLoad(dbKeyFn(lab, wkk)) || {};
+        const occupant = wkSlots[key];
+        const occupant2 = key2 ? wkSlots[key2] : null;
+        if ((occupant && occupant.status !== "closed") || (occupant2 && occupant2.status !== "closed")) {
+          const mon = addWeeks(getMondayOfWeek(new Date(wk)), i);
+          const dayOffset = DAYS.indexOf(day);
+          const slotDate = new Date(mon);
+          slotDate.setDate(slotDate.getDate() + dayOffset);
+          conflicts.push(slotDate.toLocaleDateString("en-GB", { day: "numeric", month: "short" }));
+        }
+        nextAll[wkk] = wkSlots;
+      }
+      if (conflicts.length > 0) {
+        onToast(`Recurring booking blocked — ${period.label} is already taken on: ${conflicts.join(", ")}. Please reduce the number of weeks or contact the lab technician.`);
+        return;
+      }
+      // Write ALL recurring weeks as pending
       for (let i = 0; i < recurWeeks; i++) {
         const wkDate = addWeeks(getMondayOfWeek(new Date(wk)), i);
         const wkk = weekKey(wkDate);
-        const wkSlots = { ...(await dbLoad(dbKeyFn(lab, wkk))) };
+        const wkSlots = { ...(nextAll[wkk] || await dbLoad(dbKeyFn(lab, wkk)) || {}) };
         wkSlots[key] = pendingBooking;
         if (pendingBooking2) wkSlots[key2] = pendingBooking2;
         nextAll[wkk] = wkSlots;
