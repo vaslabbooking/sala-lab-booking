@@ -768,7 +768,7 @@ function ChangePasswordPanel({ adminPassword, onToast }) {
 
 // ─── Booking Modal ────────────────────────────────────────────────────────────
 
-function SlotModal({ accentColor, day, period, booking, onSave, onAdminSave, onAdminEditSave, onAdminExtend, onClosure, onClose, onDelete, onAdminApprove, onAdminReject, onAdminMove, onCheckRecurConflicts, isPrimary, isAdmin, weekBookings, allBookings, monday, allCrossTabBookings, crossTabPeriodMapForMove, periods = PERIODS, lab }) {
+function SlotModal({ accentColor, day, period, booking, onSave, onAdminSave, onAdminEditSave, onAdminExtend, onClosure, onClose, onDelete, onAdminApprove, onAdminReject, onAdminMove, onCheckRecurConflicts, onCheckNewRecurConflicts, isPrimary, isAdmin, weekBookings, allBookings, monday, allCrossTabBookings, crossTabPeriodMapForMove, periods = PERIODS, lab }) {
   const isNew       = !booking?.teacher && booking?.status !== "closed";
   const isPending   = booking?.status === "pending";
   const isConfirmed = booking?.status === "confirmed";
@@ -795,6 +795,7 @@ function SlotModal({ accentColor, day, period, booking, onSave, onAdminSave, onA
   const [pendingSubmit, setPendingSubmit] = useState(null);
   const [extendMode, setExtendMode] = useState(false);
   const [extendWeeks, setExtendWeeks] = useState(1);
+  const [recurConflictMsg, setRecurConflictMsg] = useState(null);
 
   // ── Move mode state ──────────────────────────────────────────────────────────
   const [moveMode, setMoveMode]             = useState(false);
@@ -927,6 +928,26 @@ function SlotModal({ accentColor, day, period, booking, onSave, onAdminSave, onA
   const canSave = form.teacher.trim() && form.email.trim() && form.class.trim() && form.subject.trim()
     && form.activityOverview.trim()
     && !(doubleMode && nextAlreadyBooked);
+
+  // Recurring conflict error (shown before safety confirmation)
+  if (recurConflictMsg) {
+    return (
+      <div className="modal-overlay" onClick={() => setRecurConflictMsg(null)}>
+        <div className="modal" style={{ "--accent": accentColor, maxWidth: 480 }} onClick={(e) => e.stopPropagation()}>
+          <div className="modal-header">
+            <div className="modal-title">Booking Unavailable</div>
+            <button className="modal-close" onClick={() => setRecurConflictMsg(null)}>×</button>
+          </div>
+          <div className="modal-body" style={{ padding: "20px 24px", fontSize: "0.88rem", color: "var(--text2)", lineHeight: 1.8 }}>
+            <p>{recurConflictMsg}</p>
+          </div>
+          <div className="modal-footer">
+            <button className="btn-save" style={{ background: accentColor }} onClick={() => setRecurConflictMsg(null)}>OK</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   // Teacher safety confirmation (shown when teacher clicks Submit)
   if (pendingSubmit) {
@@ -1378,10 +1399,19 @@ function SlotModal({ accentColor, day, period, booking, onSave, onAdminSave, onA
           </button>
           {!delMode && !closureMode && (
             <button className="btn-save" style={{ background: form.color }} disabled={!canSave}
-              onClick={() => {
+              onClick={async () => {
                 const f = { ...form, double: doubleMode };
                 if (isAdmin && isNew) { onAdminSave(f); }
-                else if (isNew && !isAdmin) { setPendingSubmit(f); }
+                else if (isNew && !isAdmin) {
+                  if (f.recurring && f.recurWeeks > 1 && onCheckNewRecurConflicts) {
+                    const conflicts = await onCheckNewRecurConflicts({ day, period, recurWeeks: f.recurWeeks, double: f.double });
+                    if (conflicts.length > 0) {
+                      setRecurConflictMsg(`Sorry — ${period.label} is already taken on ${conflicts.join(", ")}. Please reduce the number of weeks or contact the lab technician to arrange this.`);
+                      return;
+                    }
+                  }
+                  setPendingSubmit(f);
+                }
                 else { onSave(f); }
               }}>
               {isNew ? (isAdmin ? "Save Booking" : "Submit for Approval") : "Save Changes"}
@@ -1543,7 +1573,7 @@ function TimetableGrid({ accentColor, bookings, setBookings, monday, dbKeyFn, la
         const wkSlots = await dbLoad(dbKeyFn(lab, wkk)) || {};
         const occupant = wkSlots[key];
         const occupant2 = key2 ? wkSlots[key2] : null;
-        if ((occupant && occupant.status !== "closed") || (occupant2 && occupant2.status !== "closed")) {
+        if (occupant || occupant2) {
           const mon = addWeeks(getMondayOfWeek(new Date(wk)), i);
           const dayOffset = DAYS.indexOf(day);
           const slotDate = new Date(mon);
@@ -1676,6 +1706,26 @@ function TimetableGrid({ accentColor, bookings, setBookings, monday, dbKeyFn, la
     setBookings(nextAll);
     await persist(wk, existing);
     onToast("Booking details updated ✓");
+  };
+
+  // Teacher: pre-check future weeks for slot conflicts before allowing recurring submission
+  const handleCheckNewRecurConflicts = async ({ day, period, recurWeeks, double }) => {
+    const key = slotKey(day, period.id);
+    const nextPeriod = double ? getNextLessonPeriod(period.id, periods) : null;
+    const key2 = nextPeriod ? slotKey(day, nextPeriod.id) : null;
+    const conflicts = [];
+    for (let i = 1; i < recurWeeks; i++) {
+      const wkDate = addWeeks(getMondayOfWeek(new Date(wk)), i);
+      const wkk = weekKey(wkDate);
+      const wkSlots = bookings[wkk] || await dbLoad(dbKeyFn(lab, wkk)) || {};
+      if (wkSlots[key] || (key2 && wkSlots[key2])) {
+        const dayOffset = DAYS.indexOf(day);
+        const slotDate = new Date(wkDate);
+        slotDate.setDate(slotDate.getDate() + dayOffset);
+        conflicts.push(slotDate.toLocaleDateString("en-GB", { day: "numeric", month: "short" }));
+      }
+    }
+    return conflicts;
   };
 
   // Admin: extend a confirmed booking by N more weeks after its last occurrence
@@ -2194,6 +2244,7 @@ function TimetableGrid({ accentColor, bookings, setBookings, monday, dbKeyFn, la
           onAdminSave={handleAdminDirectSave}
           onAdminEditSave={handleAdminEditSave}
           onAdminExtend={handleAdminExtend}
+          onCheckNewRecurConflicts={handleCheckNewRecurConflicts}
           onClosure={handleClosure}
           onClose={() => setModal(null)}
           onDelete={handleDelete}
