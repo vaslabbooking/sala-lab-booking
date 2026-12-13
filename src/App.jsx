@@ -920,6 +920,14 @@ function SlotModal({ accentColor, day, period, booking, onSave, onAdminSave, onA
   const nextKey           = nextPeriod ? slotKey(day, nextPeriod.id) : null;
   const nextAlreadyBooked = nextKey && weekBookings?.[nextKey];
 
+  // Cross-tab conflict check for double period's second slot
+  const currentWk = monday ? weekKey(monday) : null;
+  const nextCrossTabPeriodId = nextPeriod ? crossTabPeriodMapForMove?.[nextPeriod.id] : null;
+  const nextCrossTabBk = nextCrossTabPeriodId && currentWk
+    ? allCrossTabBookings?.[currentWk]?.[slotKey(day, nextCrossTabPeriodId)]
+    : null;
+  const nextCrossTabBlocked = !!nextCrossTabBk && nextCrossTabBk.status !== "closed";
+
   // Periods after clicked one (for closure spread)
   const periodIdx    = periods.findIndex(p => p.id === period.id);
   const periodsAfter = periods.slice(periodIdx + 1);
@@ -927,7 +935,7 @@ function SlotModal({ accentColor, day, period, booking, onSave, onAdminSave, onA
   const upd = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const canSave = form.teacher.trim() && form.email.trim() && form.class.trim() && form.subject.trim()
     && form.activityOverview.trim()
-    && !(doubleMode && nextAlreadyBooked);
+    && !(doubleMode && (nextAlreadyBooked || nextCrossTabBlocked));
 
   // Recurring conflict error (shown before safety confirmation)
   if (recurConflictMsg) {
@@ -1290,12 +1298,14 @@ function SlotModal({ accentColor, day, period, booking, onSave, onAdminSave, onA
             <div className="recur-section">
               <Toggle on={doubleMode} onToggle={() => setDoubleMode((v) => !v)}
                 label={`Double period (continues into ${nextPeriod.label})`} />
-              {doubleMode && nextAlreadyBooked && (
+              {doubleMode && (nextAlreadyBooked || nextCrossTabBlocked) && (
                 <div className="double-conflict-note">
-                  ⚠ {nextPeriod.label} is already booked and cannot be added as a double period.
+                  ⚠ {nextPeriod.label} {nextCrossTabBlocked && !nextAlreadyBooked
+                    ? "is already in use by a booking on the other lab tab"
+                    : "is already booked"} and cannot be added as a double period.
                 </div>
               )}
-              {doubleMode && !nextAlreadyBooked && (
+              {doubleMode && !nextAlreadyBooked && !nextCrossTabBlocked && (
                 <div className="double-note">
                   Both {period.label} and {nextPeriod.label} will be marked pending and confirmed together with a single approval email.
                 </div>
@@ -1478,6 +1488,14 @@ function TimetableGrid({ accentColor, bookings, setBookings, monday, dbKeyFn, la
     const key2 = nextPeriod ? slotKey(day, nextPeriod.id) : null;
     const doubleId = double && nextPeriod ? `double_${Date.now()}_${key}` : undefined;
 
+    // Cross-tab conflict check for double period's second slot
+    const ctId2admin = nextPeriod ? periodMap?.[nextPeriod.id] : null;
+    const ct2admin = ctId2admin ? crossTabBookings?.[wk]?.[slotKey(day, ctId2admin)] : null;
+    if (ct2admin && ct2admin.status !== "closed") {
+      onToast(`Warning — ${nextPeriod.label} overlaps with an existing ${crossTabName} booking. The double period was not saved.`);
+      return;
+    }
+
     const confirmed = {
       ...rest, status: "confirmed",
       day, periodLabel: period.label, periodTime: period.time,
@@ -1547,6 +1565,16 @@ function TimetableGrid({ accentColor, bookings, setBookings, monday, dbKeyFn, la
     const nextPeriod = double ? getNextLessonPeriod(period.id, periods) : null;
     const key2 = nextPeriod ? slotKey(day, nextPeriod.id) : null;
     const doubleId = double && nextPeriod ? `double_${Date.now()}_${key}` : undefined;
+
+    // Cross-tab conflict check — block if either slot's cross-tab equivalent is occupied
+    const ctId1 = periodMap?.[period.id];
+    const ctId2 = nextPeriod ? periodMap?.[nextPeriod.id] : null;
+    const ct1 = ctId1 ? crossTabBookings?.[wk]?.[slotKey(day, ctId1)] : null;
+    const ct2 = ctId2 ? crossTabBookings?.[wk]?.[slotKey(day, ctId2)] : null;
+    if ((ct1 && ct1.status !== "closed") || (ct2 && ct2.status !== "closed")) {
+      onToast(`Sorry — this booking overlaps with an existing ${crossTabName} booking. Please contact the lab technician.`);
+      return;
+    }
 
     const pendingBooking = {
       ...rest, status: "pending",
@@ -1713,12 +1741,19 @@ function TimetableGrid({ accentColor, bookings, setBookings, monday, dbKeyFn, la
     const key = slotKey(day, period.id);
     const nextPeriod = double ? getNextLessonPeriod(period.id, periods) : null;
     const key2 = nextPeriod ? slotKey(day, nextPeriod.id) : null;
+    // Cross-tab keys to check (double's second slot may map to the other tab)
+    const ctKey1 = periodMap?.[period.id] ? slotKey(day, periodMap[period.id]) : null;
+    const ctKey2 = nextPeriod && periodMap?.[nextPeriod.id] ? slotKey(day, periodMap[nextPeriod.id]) : null;
     const conflicts = [];
     for (let i = 1; i < recurWeeks; i++) {
       const wkDate = addWeeks(getMondayOfWeek(new Date(wk)), i);
       const wkk = weekKey(wkDate);
       const wkSlots = bookings[wkk] || await dbLoad(dbKeyFn(lab, wkk)) || {};
-      if (wkSlots[key] || (key2 && wkSlots[key2])) {
+      const ctSlots = crossTabBookings?.[wkk] || {};
+      const hasConflict = wkSlots[key] || (key2 && wkSlots[key2])
+        || (ctKey1 && ctSlots[ctKey1] && ctSlots[ctKey1].status !== "closed")
+        || (ctKey2 && ctSlots[ctKey2] && ctSlots[ctKey2].status !== "closed");
+      if (hasConflict) {
         const dayOffset = DAYS.indexOf(day);
         const slotDate = new Date(wkDate);
         slotDate.setDate(slotDate.getDate() + dayOffset);
