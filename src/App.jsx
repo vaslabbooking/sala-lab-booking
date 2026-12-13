@@ -1443,7 +1443,7 @@ function SlotModal({ accentColor, day, period, booking, onSave, onAdminSave, onA
 
 // ─── Timetable Grid ───────────────────────────────────────────────────────────
 
-function TimetableGrid({ accentColor, bookings, setBookings, monday, dbKeyFn, lab, isPrimary, crossTabBookings, periodMap, crossTabName, onSaveState, isAdmin, onToast, periods = PERIODS }) {
+function TimetableGrid({ accentColor, bookings, setBookings, monday, dbKeyFn, crossTabDbKeyFn, lab, isPrimary, crossTabBookings, periodMap, crossTabName, onSaveState, isAdmin, onToast, periods = PERIODS }) {
   const [modal, setModal]             = useState(null);
   const [selectMode, setSelectMode]   = useState(false);
   const [selectedSlots, setSelectedSlots] = useState(new Set());
@@ -1488,12 +1488,17 @@ function TimetableGrid({ accentColor, bookings, setBookings, monday, dbKeyFn, la
     const key2 = nextPeriod ? slotKey(day, nextPeriod.id) : null;
     const doubleId = double && nextPeriod ? `double_${Date.now()}_${key}` : undefined;
 
-    // Cross-tab conflict check for double period's second slot
+    // Cross-tab conflict check for both slots — fresh DB fetch to avoid stale in-memory state
+    const ctId1admin = periodMap?.[period.id];
     const ctId2admin = nextPeriod ? periodMap?.[nextPeriod.id] : null;
-    const ct2admin = ctId2admin ? crossTabBookings?.[wk]?.[slotKey(day, ctId2admin)] : null;
-    if (ct2admin && ct2admin.status !== "closed") {
-      onToast(`Warning — ${nextPeriod.label} overlaps with an existing ${crossTabName} booking. The double period was not saved.`);
-      return;
+    if (ctId1admin || ctId2admin) {
+      const freshCrossTabAdmin = crossTabDbKeyFn ? (await dbLoad(crossTabDbKeyFn(lab, wk)) || {}) : (crossTabBookings?.[wk] || {});
+      const ct1admin = ctId1admin ? freshCrossTabAdmin[slotKey(day, ctId1admin)] : null;
+      const ct2admin = ctId2admin ? freshCrossTabAdmin[slotKey(day, ctId2admin)] : null;
+      if ((ct1admin && ct1admin.status !== "closed") || (ct2admin && ct2admin.status !== "closed")) {
+        onToast(`Warning — this slot overlaps with an existing ${crossTabName} booking. The booking was not saved.`);
+        return;
+      }
     }
 
     const confirmed = {
@@ -1566,14 +1571,17 @@ function TimetableGrid({ accentColor, bookings, setBookings, monday, dbKeyFn, la
     const key2 = nextPeriod ? slotKey(day, nextPeriod.id) : null;
     const doubleId = double && nextPeriod ? `double_${Date.now()}_${key}` : undefined;
 
-    // Cross-tab conflict check — block if either slot's cross-tab equivalent is occupied
+    // Cross-tab conflict check — always use a fresh DB fetch so stale in-memory state can't miss a conflict
     const ctId1 = periodMap?.[period.id];
     const ctId2 = nextPeriod ? periodMap?.[nextPeriod.id] : null;
-    const ct1 = ctId1 ? crossTabBookings?.[wk]?.[slotKey(day, ctId1)] : null;
-    const ct2 = ctId2 ? crossTabBookings?.[wk]?.[slotKey(day, ctId2)] : null;
-    if ((ct1 && ct1.status !== "closed") || (ct2 && ct2.status !== "closed")) {
-      onToast(`Sorry — this slot overlaps with an existing ${crossTabName} booking. Please contact the lab technician.`);
-      return;
+    if (ctId1 || ctId2) {
+      const freshCrossTab = crossTabDbKeyFn ? (await dbLoad(crossTabDbKeyFn(lab, wk)) || {}) : (crossTabBookings?.[wk] || {});
+      const ct1 = ctId1 ? freshCrossTab[slotKey(day, ctId1)] : null;
+      const ct2 = ctId2 ? freshCrossTab[slotKey(day, ctId2)] : null;
+      if ((ct1 && ct1.status !== "closed") || (ct2 && ct2.status !== "closed")) {
+        onToast(`Sorry — this slot overlaps with an existing ${crossTabName} booking. Please contact the lab technician.`);
+        return;
+      }
     }
 
     const pendingBooking = {
@@ -3153,14 +3161,14 @@ function LabView({ lab, onBack, isAdmin, onAdminLogin, onAdminLogout, theme, onT
         <TimetableGrid
           accentColor={labInfo.color} bookings={inLabBookings} setBookings={setInLab}
           crossTabBookings={primaryBookings} periodMap={SECONDARY_TO_PRIMARY} crossTabName="PRIMARY"
-          monday={monday} dbKeyFn={inLabKey} lab={lab}
+          monday={monday} dbKeyFn={inLabKey} crossTabDbKeyFn={primaryKey} lab={lab}
           onSaveState={setSaveState} isAdmin={isAdmin} onToast={showToast}
         />
       ) : tab === "primary" ? (
         <TimetableGrid
           accentColor={labInfo.color} bookings={primaryBookings} setBookings={setPrimary}
           crossTabBookings={inLabBookings} periodMap={PRIMARY_TO_SECONDARY} crossTabName="SECONDARY"
-          monday={monday} dbKeyFn={primaryKey} lab={lab} isPrimary={true}
+          monday={monday} dbKeyFn={primaryKey} crossTabDbKeyFn={inLabKey} lab={lab} isPrimary={true}
           onSaveState={setSaveState} isAdmin={isAdmin} onToast={showToast}
           periods={PRIMARY_PERIODS}
         />
