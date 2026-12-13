@@ -1757,7 +1757,7 @@ function TimetableGrid({ accentColor, bookings, setBookings, monday, dbKeyFn, cr
       const wkDate = addWeeks(getMondayOfWeek(new Date(wk)), i);
       const wkk = weekKey(wkDate);
       const wkSlots = bookings[wkk] || await dbLoad(dbKeyFn(lab, wkk)) || {};
-      const ctSlots = crossTabBookings?.[wkk] || {};
+      const ctSlots = (ctKey1 || ctKey2) ? (await dbLoad(crossTabDbKeyFn(lab, wkk)) || {}) : {};
       const hasConflict = wkSlots[key] || (key2 && wkSlots[key2])
         || (ctKey1 && ctSlots[ctKey1] && ctSlots[ctKey1].status !== "closed")
         || (ctKey2 && ctSlots[ctKey2] && ctSlots[ctKey2].status !== "closed");
