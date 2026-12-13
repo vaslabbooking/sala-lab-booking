@@ -1492,7 +1492,7 @@ function TimetableGrid({ accentColor, bookings, setBookings, monday, dbKeyFn, la
     const ctId2admin = nextPeriod ? periodMap?.[nextPeriod.id] : null;
     const ct2admin = ctId2admin ? crossTabBookings?.[wk]?.[slotKey(day, ctId2admin)] : null;
     if (ct2admin && ct2admin.status !== "closed") {
-      onToast(`Warning — ${nextPeriod.label} overlaps with an existing ${crossTabName} (${crossTabName === "PRIMARY" ? "primary" : "secondary"} lab) booking. The double period was not saved.`);
+      onToast(`Warning — ${nextPeriod.label} overlaps with an existing ${crossTabName} booking. The double period was not saved.`);
       return;
     }
 
@@ -1572,7 +1572,7 @@ function TimetableGrid({ accentColor, bookings, setBookings, monday, dbKeyFn, la
     const ct1 = ctId1 ? crossTabBookings?.[wk]?.[slotKey(day, ctId1)] : null;
     const ct2 = ctId2 ? crossTabBookings?.[wk]?.[slotKey(day, ctId2)] : null;
     if ((ct1 && ct1.status !== "closed") || (ct2 && ct2.status !== "closed")) {
-      onToast(`Sorry — this slot overlaps with an existing ${crossTabName} (${crossTabName === "PRIMARY" ? "primary" : "secondary"} lab) booking. Please contact the lab technician.`);
+      onToast(`Sorry — this slot overlaps with an existing ${crossTabName} booking. Please contact the lab technician.`);
       return;
     }
 
